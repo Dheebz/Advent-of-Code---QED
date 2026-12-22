@@ -1,0 +1,151 @@
+// 2026 Day 4: Perilous Pier.
+//
+// Barcodes with smudges (`?`). Find the shortest repeating colour pattern
+// that could have printed each one. Part 1: per barcode, summed. Part 2: the
+// whole lot glued end to end as one barcode.
+//
+// A smudge matches anything, and the last repeat is allowed to stop short.
+// Brute force over pattern lengths. Shortest first, so the first one that
+// fits is the answer. Fast enough. Pier's not that long.
+
+// One barcode per line, each non-empty and made of r o y g b v or `?`.
+fn is_barcodes(text: str) -> bool {
+    spec {
+        assert is_barcodes("rg\nbr\n");
+        assert !is_barcodes("");
+        assert !is_barcodes("r\n\ng");     // a blank line in the middle is a blank barcode
+        assert !is_barcodes("rx");
+    }
+
+    imp {
+        let all = lines(text);
+        if len(all) == 0 {
+            return false;
+        }
+        for line in all {
+            if len(line) == 0 {
+                return false;
+            }
+            for c in line {
+                if !contains("roygbv?", c) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+fn barcodes(text: str) -> [str] {
+    req {
+        is_barcodes(text);
+    }
+
+    spec {
+        assert barcodes("rg\nbr\n") == ["rg", "br"];
+        rejects barcodes("");
+        rejects barcodes("r\n\ng");
+        rejects barcodes("rx");
+    }
+
+    imp {
+        return lines(text);
+    }
+}
+
+// Does a pattern of this length fit? Every position with the same remainder
+// has to agree, smudges excepted.
+fn fits(code: str, size: i64) -> bool {
+    req {
+        size > 0;
+    }
+
+    spec {
+        assert fits("rgbrgbrgbr", 3);
+        assert !fits("rgbrgbrgbr", 2);
+        assert !fits("r?b", 2);        // r and b both land on slot 0
+        assert fits("r?b", 3);
+        assert fits("???", 1);
+        assert fits("rgbrg", 3);       // last repeat stops short. Allowed.
+        rejects fits("rg", 0);         // a pattern of nothing. No.
+
+        // A pattern as long as the barcode always fits: nothing repeats.
+        assert size < len(code) || result;
+    }
+
+    imp {
+        var slots = [];
+        for i in 0..size {
+            slots.push("?");
+        }
+        for i in 0..len(code) {
+            let c = code[i];
+            if c != "?" {
+                let s = i % size;
+                if slots[s] == "?" {
+                    slots[s] = c;
+                } else if slots[s] != c {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+fn shortest(code: str) -> i64 {
+    req {
+        len(code) > 0;                 // no barcode, no pattern
+    }
+
+    spec {
+        assert shortest("rgbrgbrgbr") == 3;
+        assert shortest("?rv") == 2;
+        assert shortest("o??v???y") == 5;
+        assert shortest("??bg?v??") == 4;
+        assert shortest("??b?????") == 1;
+        assert shortest("???") == 1;
+        assert shortest("r?b") == 3;
+        assert shortest("rgbrg") == 3;
+        rejects shortest("");
+
+        // It's a pattern that fits, and it's never longer than the barcode.
+        assert result >= 1 && result <= len(code) && fits(code, result);
+    }
+
+    imp {
+        for size in 1..len(code) {
+            if fits(code, size) {
+                return size;
+            }
+        }
+        // Nothing shorter fit, and the full length always does (see `fits`).
+        return len(code);
+    }
+}
+
+fn part1(input: str) -> i64 {
+    spec {
+        assert part1(embed("../examples/2026/day04.txt")) == 16;
+        assert part1("rg\nbr\ngb\n") == 6;
+    }
+
+    imp {
+        var total = 0;
+        for code in barcodes(input) {
+            total = total + shortest(code);
+        }
+        return total;
+    }
+}
+
+fn part2(input: str) -> i64 {
+    spec {
+        assert part2(embed("../examples/2026/day04.txt")) == 29;
+        assert part2("rg\nbr\ngb\n") == 3;     // the pattern runs across the joins
+    }
+
+    imp {
+        return shortest(join(barcodes(input), ""));
+    }
+}

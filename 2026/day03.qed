@@ -1,0 +1,147 @@
+// 2026 Day 3: Foggy Forest.
+//
+// Count the squares whose four corners are all trees. Part 1: squares lined
+// up with the map. Part 2: squares at any angle, the cheeky tilted ones too.
+//
+// The trick: every square has exactly one edge that points right and not
+// upwards. Walk every pair of trees, keep the pairs that point that way, turn
+// the edge 90 degrees clockwise and see if both far corners are trees. Each
+// square gets counted once. No dedupe, no tears.
+
+// At least one row, every row the same non-zero width, nothing but `.` and
+// `#`. A ragged map is a typo, not a puzzle.
+fn is_map(text: str) -> bool {
+    spec {
+        assert is_map("#..\n..#\n");
+        assert !is_map("");
+        assert !is_map("##\n#");
+        assert !is_map("#\n##");          // ragged the other way. A mutant got past without this one.
+        assert !is_map(".x");
+        assert !is_map("\n");
+    }
+
+    imp {
+        let rows = lines(text);
+        if len(rows) == 0 || len(rows[0]) == 0 {
+            return false;
+        }
+        for row in rows {
+            if len(row) != len(rows[0]) {
+                return false;
+            }
+            for c in row {
+                if c != "." && c != "#" {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+fn grid(text: str) -> [str] {
+    req {
+        is_map(text);
+    }
+
+    spec {
+        assert grid("#..\n..#\n") == ["#..", "..#"];
+        rejects grid("");
+        rejects grid("##\n#");
+        rejects grid("#\n##");
+        rejects grid(".x");
+    }
+
+    imp {
+        return lines(text);
+    }
+}
+
+// Is there a tree at (x, y)? Off the map is open ground, not a fault: the
+// rotated corners wander off the edge all the time.
+fn tree(rows: [str], x: i64, y: i64) -> bool {
+    spec {
+        assert tree(["#.", ".#"], 0, 0);
+        assert !tree(["#.", ".#"], 1, 0);
+        assert tree(["#.", ".#"], 1, 1);
+        assert !tree(["#."], -1, 0);
+        assert !tree(["#."], 2, 0);
+        assert !tree(["#."], 0, 1);
+        assert !tree(["#."], 0, -1);
+    }
+
+    imp {
+        if y < 0 || y >= len(rows) {
+            return false;
+        }
+        let row = rows[y];
+        // Short-circuit keeps row[x] in bounds. That's semantics, not luck.
+        return x >= 0 && x < len(row) && row[x] == "#";
+    }
+}
+
+fn squares(rows: [str], aligned: bool) -> i64 {
+    spec {
+        assert squares(["###", "###", "###"], true) == 5;
+        assert squares(["###", "###", "###"], false) == 6;
+        assert squares(["..#..", ".....", "#...#", ".....", "..#.."], true) == 0;
+        assert squares(["..#..", ".....", "#...#", ".....", "..#.."], false) == 1;
+        assert squares(["##", "##"], true) == 1;
+        assert squares([".#.", "#.#", ".#."], false) == 1;     // the diamond, smallest tilt
+        assert squares(["#"], false) == 0;
+        assert squares(["..."], false) == 0;
+
+        // Tilted squares include the aligned ones, so part 2 >= part 1.
+        assert aligned || result >= squares(rows, true);
+    }
+
+    imp {
+        // Trees in reading order: by row, then column. That's the order the
+        // pairs get walked in, so the "first" tree is always above-or-left.
+        var xs = [];
+        var ys = [];
+        for y in 0..len(rows) {
+            let row = rows[y];
+            for x in 0..len(row) {
+                if row[x] == "#" {
+                    xs.push(x);
+                    ys.push(y);
+                }
+            }
+        }
+        var total = 0;
+        for i in 0..len(xs) {
+            for j in i + 1..len(xs) {
+                let dx = xs[j] - xs[i];
+                let dy = ys[j] - ys[i];
+                if dx > 0 && (!aligned || dy == 0) {
+                    // Rotate (dx, dy) clockwise in screen coordinates: (-dy, dx).
+                    if tree(rows, xs[i] - dy, ys[i] + dx) && tree(rows, xs[j] - dy, ys[j] + dx) {
+                        total = total + 1;
+                    }
+                }
+            }
+        }
+        return total;
+    }
+}
+
+fn part1(input: str) -> i64 {
+    spec {
+        assert part1(embed("../examples/2026/day03.txt")) == 5;
+    }
+
+    imp {
+        return squares(grid(input), true);
+    }
+}
+
+fn part2(input: str) -> i64 {
+    spec {
+        assert part2(embed("../examples/2026/day03.txt")) == 6;
+    }
+
+    imp {
+        return squares(grid(input), false);
+    }
+}

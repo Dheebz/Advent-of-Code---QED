@@ -1,0 +1,7 @@
+# Personal puzzle inputs stay local, same as the Python repo.
+inputs/
+
+# Markdown stays local. README is the only one that gets committed.
+*.md
+!README.md
+qed-out/

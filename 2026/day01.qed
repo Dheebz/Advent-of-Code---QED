@@ -1,0 +1,138 @@
+// Advent of Code 2026
+// Day 01 — Dusty Shed
+
+fn values(text: str) -> [i64] {
+    spec {
+        assert values("57\n55\n57\n") == [57, 55, 57];
+        assert values("-5\n0\n10") == [-5, 0, 10];
+        assert values("") == [];
+
+        rejects values("57\nhello\n");
+    }
+
+    imp {
+        var out = [];
+
+        for line in lines(text) {
+            out.push(parse<i64>(line));
+        }
+
+        return out;
+    }
+}
+
+
+// Order distinct values by descending frequency.
+// Ties preserve order of first appearance.
+
+fn by_frequency(xs: [i64]) -> [i64] {
+    spec {
+        assert by_frequency([2, 2, 2, 3, 3, 5]) == [2, 3, 5];
+        assert by_frequency([5, 3, 3, 2, 2, 2]) == [2, 3, 5];
+        assert by_frequency([7, 8, 8, 7, 9]) == [7, 8, 9];
+        assert by_frequency([8, 7, 7, 8, 9]) == [8, 7, 9];
+        assert by_frequency([4]) == [4];
+        assert by_frequency([]) == [];
+    }
+
+    imp {
+        var seen = [];
+        var counts = [];
+
+        for x in xs {
+            var j = 0;
+
+            while j < len(seen) && seen[j] != x {
+                j = j + 1;
+            }
+
+            if j == len(seen) {
+                seen.push(x);
+                counts.push(1);
+            } else {
+                counts[j] = counts[j] + 1;
+            }
+        }
+
+        var taken = [];
+        var order = [];
+
+        for x in seen {
+            taken.push(false);
+        }
+
+        for round in 0..len(seen) {
+            var best = -1;
+
+            for j in 0..len(seen) {
+                if !taken[j] && (best < 0 || counts[j] > counts[best]) {
+                    best = j;
+                }
+            }
+
+            taken[best] = true;
+            order.push(seen[best]);
+        }
+
+        return order;
+    }
+}
+
+
+// Multiply the N most or least frequent distinct values.
+
+fn top_product(xs: [i64], size: i64, most: bool) -> i64 {
+    req {
+        size >= 0;
+    }
+
+    spec {
+        assert top_product([2, 2, 2, 3, 3, 5], 2, true) == 6;
+        assert top_product([2, 2, 2, 3, 3, 5], 2, false) == 15;
+        assert top_product([2, 2, 3], 0, true) == 1;
+        assert top_product([2, 2, 3], 0, false) == 1;
+        assert top_product([2, 2, 3], 9, true) == 6;
+        assert top_product([7, 8], 1, true) == 7;
+        assert top_product([7, 8], 1, false) == 8;
+        assert top_product([], 3, true) == 1;
+
+        rejects top_product([2, 3], -1, true);
+    }
+
+    imp {
+        let order = by_frequency(xs);
+        let n = len(order);
+        let k = min(size, n);
+
+        var product = 1;
+
+        for i in 0..k {
+            let j = if most { i } else { n - k + i };
+            product = product * order[j];
+        }
+
+        return product;
+    }
+}
+
+
+fn part1(input: str) -> i64 {
+    spec {
+        assert part1(embed("../examples/2026/day01.txt")) == 186276;
+    }
+
+    imp {
+        return top_product(values(input), 3, true);
+    }
+}
+
+
+fn part2(input: str) -> i64 {
+    spec {
+        assert part2(embed("../examples/2026/day01.txt")) == 193050;
+    }
+
+    imp {
+        return top_product(values(input), 3, false);
+    }
+}

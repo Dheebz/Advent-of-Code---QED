@@ -1,0 +1,166 @@
+// 2026 Day 2: Fulminating Farmland.
+//
+// A robot laps a ring of six waypoints, red orange yellow green blue violet,
+// and only ever drives forwards. Part 1: follow the program, add up the
+// steps. Part 2: shuffle the program to make the trip as long as possible.
+//
+// Part 2 has a closed form, and closed forms are where bugs go to hide. So
+// its examples are brute-force maxima over every ordering, worked out in
+// Python and pasted in, and its spec says it can never beat-or-lose-to part 1
+// the wrong way round. Trust nobody. Especially Past Me.
+
+// Every char is a waypoint colour. "" passes: an empty program is a program.
+fn colours(p: str) -> bool {
+    spec {
+        assert colours("roygbv");
+        assert colours("");
+        assert !colours("ro x");
+        assert !colours("R");
+    }
+
+    imp {
+        for c in p {
+            if !contains("roygbv", c) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// Where a colour sits on the ring. One colour, or get stuffed.
+fn waypoint(c: str) -> i64 {
+    req {
+        len(c) == 1;
+        contains("roygbv", c);
+    }
+
+    spec {
+        assert waypoint("r") == 0;
+        assert waypoint("b") == 4;
+        assert waypoint("v") == 5;
+        rejects waypoint("x");
+        rejects waypoint("");      // contains() says "" is in everything. req says get stuffed.
+        rejects waypoint("ro");
+    }
+
+    imp {
+        let ring = "roygbv";
+        var i = 0;
+        // Can't run off the end: req promised c is in there somewhere.
+        while ring[i] != c {
+            i = i + 1;
+        }
+        return i;
+    }
+}
+
+// The puzzle input: one line of colours, whitespace trimmed off the ends.
+fn program(text: str) -> str {
+    req {
+        len(trim(text)) > 0;
+        colours(trim(text));
+    }
+
+    spec {
+        assert program("obbvb\n") == "obbvb";
+        rejects program("ro x");
+        rejects program("");
+        rejects program("\n");
+    }
+
+    imp {
+        return trim(text);
+    }
+}
+
+// Drive it. Same colour twice = a full lap, not zero. That's the whole trick.
+fn distance(p: str) -> i64 {
+    req {
+        colours(p);
+    }
+
+    spec {
+        assert distance("obbvb") == 16;
+        assert distance("roygbv") == 11;
+        assert distance("vbgyor") == 30;
+        assert distance("vvvvvv") == 35;
+        assert distance("r") == 6;       // already at red, so a full lap
+        assert distance("") == 0;
+
+        // Every move is 1..6 steps. Can't prove it for every str, but it
+        // gets checked on every example, and the report says so.
+        assert result >= len(p) && result <= 6 * len(p);
+    }
+
+    imp {
+        var at = 0;
+        var total = 0;
+        for c in p {
+            let target = waypoint(c);
+            // +6 because `%` truncates, and target - at goes negative.
+            let step = (target - at + 6) % 6;
+            total = total + if step == 0 { 6 } else { step };
+            at = target;
+        }
+        return total;
+    }
+}
+
+// Longest trip over every ordering of the program. Every move is worth six
+// minus its backwards gap; bunch the colours up and visit the bunches
+// backwards from red, and the only gap you can't dodge is the farthest bunch's.
+//No Spoilers. It was hard to write, it should be hard to read.
+fn longest(p: str) -> i64 {
+    req {
+        colours(p);
+    }
+
+    spec {
+        assert longest("obbvb") == 25;
+        assert longest("r") == 6;
+        assert longest("o") == 1;
+        assert longest("v") == 5;
+        assert longest("rrr") == 18;
+        assert longest("ov") == 7;
+        assert longest("vo") == 7;
+        assert longest("yo") == 7;
+        assert longest("gyb") == 14;
+        assert longest("bbbb") == 22;
+        assert longest("roygbv") == 31;
+        assert longest("") == 0;
+
+        // The best ordering is at least as long as the given one. Obviously.
+        // "Obviously" is how bugs get in, so it's written down.
+        assert result >= distance(p);
+    }
+
+    imp {
+        var gap = 0;
+        for c in p {
+            // Backwards distance from red: r 0, v 1, b 2, g 3, y 4, o 5.
+            gap = max(gap, (6 - waypoint(c)) % 6);
+        }
+        return 6 * len(p) - gap;
+    }
+}
+
+fn part1(input: str) -> i64 {
+    spec {
+        assert part1(embed("../examples/2026/day02.txt")) == 16;
+    }
+
+    imp {
+        return distance(program(input));
+    }
+}
+
+fn part2(input: str) -> i64 {
+    spec {
+        assert part2(embed("../examples/2026/day02.txt")) == 25;
+    }
+
+    imp {
+        return longest(program(input));
+    }
+}

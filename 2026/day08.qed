@@ -1,0 +1,227 @@
+// 2026 Day 8: Word Pass.
+//
+// A seed string grows by tacking on reversed blocks of itself, forever.
+// Part 1: read a short password out of it. Part 2: same, but 100 trillion
+// letters further in. You don't build a 100-trillion-letter string. You walk
+// the index backwards through the blocks until it lands in the seed.
+//
+// The walk-back leans on an integer square root, so that gets its own spec,
+// with the actual definition of "integer square root" written into it.
+
+type Window {
+    seed: str;
+    start: i64;
+    length: i64;
+}
+
+// floor(sqrt(n)). Binary search, because Newton's method and checked
+// arithmetic have a fight about overflow on the first step and I'm not
+// refereeing that.
+fn isqrt(n: i64) -> i64 {
+    req {
+        n >= 0;
+    }
+
+    spec {
+        assert isqrt(0) == 0;
+        assert isqrt(1) == 1;
+        assert isqrt(15) == 3;
+        assert isqrt(16) == 4;
+        assert isqrt(800_000_000_000_001) == 28_284_271;
+        assert isqrt(9_223_372_036_854_775_807) == 3_037_000_499;
+        rejects isqrt(-1);
+
+        // The definition. Spec arithmetic is maths, so (result + 1)^2 can
+        // go past i64 here without anyone getting hurt.
+        assert result * result <= n && (result + 1) * (result + 1) > n;
+    }
+
+    imp {
+        // 3_037_000_499 is the biggest x with x * x inside i64, so mid * mid
+        // can never overflow. Worked that out once. Never again.
+        var lo = 0;
+        var hi = min(n, 3_037_000_499);
+        while lo < hi {
+            let mid = lo + (hi - lo + 1) / 2;
+            if mid * mid <= n {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        return lo;
+    }
+}
+
+// Follow a zero-based position back through the reversed blocks to the seed.
+fn letter_at(seed: str, index: i64) -> str {
+    req {
+        len(seed) >= 2;
+        index >= 0;
+    }
+
+    spec {
+        // "abcde" grows to abcde ac bed ccae debca ecdeb caacc ...
+        assert letter_at("abcde", 0) == "a";
+        assert letter_at("abcde", 4) == "e";
+        assert letter_at("abcde", 5) == "a";
+        assert letter_at("abcde", 6) == "c";
+        assert letter_at("abcde", 7) == "b";
+        assert letter_at("abcde", 9) == "d";
+        assert letter_at("abcde", 11) == "c";
+        assert letter_at("abcde", 20) == "c";
+        assert letter_at("abcde", 59) == "d";
+        rejects letter_at("a", 0);
+        rejects letter_at("ab", -1);
+
+        // It's always one of the seed's own letters.
+        assert len(result) == 1 && contains(seed, result);
+    }
+
+    imp {
+        var i = index;
+        while i >= len(seed) {
+            let offset = i - len(seed);
+            // Before step n + 1, the earlier blocks hold n(n + 1) / 2 letters.
+            let n = (isqrt(8 * offset + 1) - 1) / 2;
+            i = 2 * n - (offset - n * (n + 1) / 2);
+        }
+        return seed[i];
+    }
+}
+
+// The window at a one-based start. Never builds anything outside it.
+fn password(seed: str, start: i64, length: i64) -> str {
+    req {
+        len(seed) >= 2;
+        start >= 1;
+        length >= 0;
+    }
+
+    spec {
+        assert password("abcde", 60, 8) == "dceacbed";
+        assert password("ab", 1, 10) == "abaabbaaab";
+        assert password("xyz", 100_000_000_000_000, 5) == "xzxzy";
+        assert password("ab", 5, 0) == "";
+        rejects password("ab", 0, 3);
+
+        assert len(result) == length;
+    }
+
+    imp {
+        var out = "";
+        for i in start - 1..start - 1 + length {
+            out = out + letter_at(seed, i);
+        }
+        return out;
+    }
+}
+
+// ASCII letters only. Python's isalpha() takes any Unicode letter; the
+// puzzle's seeds are plain a-z, and "letter" across Unicode is a can of
+// worms I'm not opening on a Tuesday.
+fn letters(s: str) -> bool {
+    spec {
+        assert letters("abcDE");
+        assert !letters("ab1") && !letters("a b") && letters("");
+    }
+
+    imp {
+        for c in s {
+            if !contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", c) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// A positive whole number that fits an i64 with room to spare (18 digits).
+fn count(s: str) -> bool {
+    spec {
+        assert count("1") && count("60") && count("999999999999999999");
+        assert !count("0") && !count("") && !count("-3") && !count("1x") && !count("9999999999999999999");
+    }
+
+    imp {
+        if len(s) == 0 || len(s) > 18 {
+            return false;
+        }
+        for c in s {
+            if !contains("0123456789", c) {
+                return false;
+            }
+        }
+        return parse<i64>(s) >= 1;
+    }
+}
+
+fn is_window(text: str) -> bool {
+    spec {
+        assert is_window("Seed: abcde\nPassword start: 60\nPassword length: 8\n");
+        assert !is_window("Seed: a\nPassword start: 60\nPassword length: 8");
+        assert !is_window("Seed: abcde\nPassword start: 0\nPassword length: 8");
+        assert !is_window("Seed: abcde\nPassword start: 60");
+        assert !is_window("Seed: ab\nStart: 1\nPassword length: 1");
+    }
+
+    imp {
+        let ls = lines(text);
+        if len(ls) != 3 {
+            return false;
+        }
+        let a = "Seed: ";
+        let b = "Password start: ";
+        let c = "Password length: ";
+        if !starts_with(ls[0], a) || !starts_with(ls[1], b) || !starts_with(ls[2], c) {
+            return false;
+        }
+        let seed = substr(ls[0], len(a), len(ls[0]));
+        return len(seed) >= 2 && letters(seed)
+            && count(substr(ls[1], len(b), len(ls[1])))
+            && count(substr(ls[2], len(c), len(ls[2])));
+    }
+}
+
+fn window(text: str) -> Window {
+    req {
+        is_window(text);
+    }
+
+    spec {
+        assert window("Seed: abcde\nPassword start: 60\nPassword length: 8\n")
+            == {"seed": "abcde", "start": 60, "length": 8};
+        rejects window("Seed: abcde\nPassword start: -1\nPassword length: 8");
+    }
+
+    imp {
+        let ls = lines(text);
+        return {
+            "seed": substr(ls[0], 6, len(ls[0])),
+            "start": parse<i64>(substr(ls[1], 16, len(ls[1]))),
+            "length": parse<i64>(substr(ls[2], 17, len(ls[2])))
+        };
+    }
+}
+
+fn part1(input: str) -> str {
+    spec {
+        assert part1(embed("../examples/2026/day08.txt")) == "dceacbed";
+    }
+
+    imp {
+        let w = window(input);
+        return password(w.seed, w.start, w.length);
+    }
+}
+
+fn part2(input: str) -> str {
+    spec {
+        assert part2(embed("../examples/2026/day08.txt")) == "edebcaac";
+    }
+
+    imp {
+        let w = window(input);
+        return password(w.seed, w.start + 100_000_000_000_000, w.length);
+    }
+}

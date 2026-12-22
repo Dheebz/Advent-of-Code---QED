@@ -1,0 +1,399 @@
+// 2026 Day 10: Icy Expanse.
+//
+// Regions of ice with robots (@) and shelters (S). Part 1: each robot walks
+// on its own; match robots to distinct shelters for the fewest total steps
+// (a DP over which shelters are taken, as a bitmask). Part 2: one remote for
+// everyone. Every command moves all robots the same way, followers can slide
+// into tiles just vacated, blocked robots stop. A* over robot arrangements
+// finds the fewest commands. Answer is the product over regions.
+//
+// No heap in the language yet, so there's one here: a list kept in heap
+// order, with `is_heap` as the general assertion it has to keep. A robot
+// arrangement is a variable-length list, and lists can't be Dict keys
+// (mutable values don't get to be keys), so `best` is keyed by a string
+// spelling of the arrangement instead. Ugly. Correct. Moving on.
+
+type Region {
+    // Tile id -> where each command (up, left, right, down) takes you from
+    // there. A wall means you stay put.
+    moves: Dict<i64, [i64]>;
+    robots: [i64];
+    shelters: [i64];
+}
+
+// ---- Input ----
+
+fn blocks(text: str) -> [str] {
+    spec {
+        assert blocks("@S\n\n@S") == ["@S", "@S"];
+        assert blocks("\n\n@S\n\n") == ["@S"];
+        assert blocks("a\r\nb") == ["a\nb"];
+        assert blocks("") == [""];
+    }
+
+    imp {
+        return split(replace(trim(text), "\r\n", "\n"), "\n\n");
+    }
+}
+
+// Rectangular blocks of # . @ S, and at most 62 shelters a block: the
+// part 1 bitmask is an i64 and that's where it runs out. (Python's ints don't
+// run out, but 2^62 subsets would run Python out of everything else first.)
+fn is_regions(text: str) -> bool {
+    spec {
+        assert is_regions(embed("../examples/2026/day10.txt"));
+        assert is_regions("@S\n\n@S");
+        assert !is_regions("");
+        assert !is_regions("@.\nS");
+        assert !is_regions("@x");
+        assert !is_regions("@S\n\n\n@S");
+        // The bitmask cap, pinned at its edge: 62 shelters in, 63 out.
+        assert is_regions("@" + "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS");
+        assert !is_regions("@" + "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS");
+    }
+
+    imp {
+        for block in blocks(text) {
+            let rows = lines(block);
+            if len(rows) == 0 || len(rows[0]) == 0 {
+                return false;
+            }
+            var shelters = 0;
+            for row in rows {
+                if len(row) != len(rows[0]) {
+                    return false;
+                }
+                for c in row {
+                    if !contains("#.@S", c) {
+                        return false;
+                    }
+                    if c == "S" {
+                        shelters = shelters + 1;
+                    }
+                }
+            }
+            if shelters > 62 {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+fn region(block: str) -> Region {
+    spec {
+        assert region("@@SS").moves[1] == [1, 0, 2, 1];
+        assert region("@@SS").robots == [0, 1];
+        assert region("@@SS").shelters == [2, 3];
+        assert region("@#\n.S").moves == dict([(0, [0, 0, 0, 2]), (2, [0, 2, 3, 2]), (3, [3, 2, 3, 3])]);
+    }
+
+    imp {
+        let rows = lines(block);
+        let width = len(rows[0]);
+        var r: Region = {"moves": dict(), "robots": [], "shelters": []};
+        for y in 0..len(rows) {
+            for x in 0..width {
+                let c = rows[y][x];
+                if c != "#" {
+                    let id = y * width + x;
+                    var to: [i64] = [];
+                    for (dx, dy) in [(0, -1), (-1, 0), (1, 0), (0, 1)] {
+                        let (nx, ny) = (x + dx, y + dy);
+                        let open = nx >= 0 && nx < width && ny >= 0 && ny < len(rows) && rows[ny][nx] != "#";
+                        to.push(if open { ny * width + nx } else { id });
+                    }
+                    r.moves[id] = to;
+                    if c == "@" {
+                        r.robots.push(id);
+                    }
+                    if c == "S" {
+                        r.shelters.push(id);
+                    }
+                }
+            }
+        }
+        return r;
+    }
+}
+
+fn regions(text: str) -> [Region] {
+    req {
+        is_regions(text);
+    }
+
+    spec {
+        assert len(regions(embed("../examples/2026/day10.txt"))) == 3;
+        rejects regions("@.\nS");
+        assert len(result) == len(blocks(text));
+    }
+
+    imp {
+        var out: [Region] = [];
+        for b in blocks(text) {
+            out.push(region(b));
+        }
+        return out;
+    }
+}
+
+// Steps from the nearest source to everywhere reachable.
+fn distances(r: Region, sources: [i64]) -> Dict<i64, i64> {
+    spec {
+        assert distances(region("@.S"), [0]) == dict([(0, 0), (1, 1), (2, 2)]);
+        assert distances(region("S.S"), [0, 2]) == dict([(0, 0), (2, 0), (1, 1)]);
+        assert distances(region("@#S"), [0]) == dict([(0, 0)]);
+        assert len(result) <= len(r.moves);
+    }
+
+    imp {
+        var dist: Dict<i64, i64> = dict();
+        for s in sources {
+            dist[s] = 0;
+        }
+        var queue = sources;
+        var head = 0;
+        while head < len(queue) {
+            let p = queue[head];
+            head = head + 1;
+            for n in r.moves[p] {
+                if !has(dist, n) {
+                    dist[n] = dist[p] + 1;
+                    queue.push(n);
+                }
+            }
+        }
+        return dist;
+    }
+}
+
+// ---- Part 1: everyone walks alone ----
+
+// Cheapest total walk for each set of taken shelters (a bitmask), with every
+// robot housed. Empty means it can't be done.
+fn assignments(r: Region) -> Dict<i64, i64> {
+    spec {
+        assert assignments(region("@@SS")) == dict([(3, 4)]);
+        assert assignments(region("@S#S@")) == dict([(3, 2)]);
+        assert assignments(region(".@@@#")) == dict();
+        assert assignments(region("S")) == dict([(0, 0)]);
+    }
+
+    imp {
+        var costs: Dict<i64, i64> = dict([(0, 0)]);
+        for robot in r.robots {
+            let dist = distances(r, [robot]);
+            var next: Dict<i64, i64> = dict();
+            for i in 0..len(r.shelters) {
+                let s = r.shelters[i];
+                if has(dist, s) {
+                    let bit = 1 << i;
+                    for (taken, cost) in items(costs) {
+                        if taken & bit == 0 {
+                            let total = cost + dist[s];
+                            let now = taken | bit;
+                            if !has(next, now) || total < next[now] {
+                                next[now] = total;
+                            }
+                        }
+                    }
+                }
+            }
+            costs = next;
+        }
+        return costs;
+    }
+}
+
+fn walkable(rs: [Region]) -> bool {
+    spec {
+        assert walkable(regions("@S\n\n@S"));
+        assert !walkable(regions("@S\n\n.@@@#"));
+        assert walkable([]);
+    }
+
+    imp {
+        for r in rs {
+            if len(assignments(r)) == 0 {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+fn part1(input: str) -> i64 {
+    req {
+        is_regions(input);
+        walkable(regions(input));
+    }
+
+    spec {
+        assert part1(embed("../examples/2026/day10.txt")) == 48384;
+        assert part1("@@SS\n") == 4;
+        assert part1("@S#S@") == 2;
+        assert part1("S") == 0;
+        assert part1("@S\n\n@S") == 1;
+        rejects part1(".@@@#");
+        rejects part1("@.\nS");
+    }
+
+    imp {
+        var answer = 1;
+        for r in regions(input) {
+            var best = 0;
+            var first = true;
+            for cost in values(assignments(r)) {
+                if first || cost < best {
+                    best = cost;
+                    first = false;
+                }
+            }
+            answer = answer * best;
+        }
+        return answer;
+    }
+}
+
+// ---- Part 2: one remote ----
+
+// Everyone moves at once. If nobody would land on anybody, easy. Otherwise go
+// front to back, so a robot that's stopped also stops the one behind it.
+fn broadcast(r: Region, robots: [i64], dir: i64) -> [i64] {
+    req {
+        dir >= 0;
+        dir < 4;
+    }
+
+    spec {
+        assert broadcast(region(".@@@#"), [1, 2, 3], 2) == [1, 2, 3];
+        assert broadcast(region(".@@@#"), [1, 2, 3], 1) == [0, 1, 2];
+        assert broadcast(region("@@SS"), [0, 1], 2) == [1, 2];
+        assert broadcast(region("@.\n.@"), [0, 3], 0) == [0, 1];
+        rejects broadcast(region("@"), [0], 4);
+    }
+
+    imp {
+        var dest: [i64] = [];
+        for robot in robots {
+            dest.push(r.moves[robot][dir]);
+        }
+        if len(set(dest)) == len(robots) {
+            return sort(dest);
+        }
+        var taken: Set<i64> = set();
+        let order = if dir < 2 { robots } else { reverse(robots) };
+        for robot in order {
+            let d = r.moves[robot][dir];
+            taken.add(if has(taken, d) { robot } else { d });
+        }
+        return sort(to_array(taken));
+    }
+}
+
+fn spelling(robots: [i64]) -> str {
+    spec {
+        assert spelling([1, 22, 3]) == "1,22,3";
+        assert spelling([]) == "";
+        assert spelling([12, 3]) != spelling([1, 23]);
+    }
+
+    imp {
+        var parts: [str] = [];
+        for x in robots {
+            parts.push(str(x));
+        }
+        return join(parts, ",");
+    }
+}
+
+// A*: (found it?, fewest commands). Queue entries are (estimated total,
+// estimate, arrangement), same tuple as the Python, so ties pop identically:
+// the heap orders lists the way Python orders tuples. The estimate is the furthest robot's
+// distance to any shelter; one command moves each robot at most one step,
+// so it never overestimates and the first finish popped is the best one.
+fn search(r: Region) -> (bool, i64) {
+    spec {
+        assert search(region("@@SS")) == (true, 2);
+        assert search(region("S")) == (true, 0);
+        assert !search(region("@S#S@")).0;
+        assert !search(region(".@@@#")).0;
+    }
+
+    imp {
+        let dist = distances(r, r.shelters);
+        for robot in r.robots {
+            if !has(dist, robot) {
+                return (false, 0);
+            }
+        }
+        var start = 0;
+        for robot in r.robots {
+            start = max(start, dist[robot]);
+        }
+        var queue = heap([(start, start, r.robots)]);
+        var best: Dict<str, i64> = dict([(spelling(r.robots), 0)]);
+        while len(queue) > 0 {
+            let (total, estimate, robots) = queue.pop();
+            let steps = total - estimate;
+            if steps == best[spelling(robots)] {
+                if estimate == 0 {
+                    return (true, steps);
+                }
+                for dir in 0..4 {
+                    let next = broadcast(r, robots, dir);
+                    let key = spelling(next);
+                    if !has(best, key) || steps + 1 < best[key] {
+                        best[key] = steps + 1;
+                        var guess = 0;
+                        for robot in next {
+                            guess = max(guess, dist[robot]);
+                        }
+                        queue.push((steps + 1 + guess, guess, next));
+                    }
+                }
+            }
+        }
+        return (false, 0);
+    }
+}
+
+fn steerable(rs: [Region]) -> bool {
+    spec {
+        assert steerable(regions("@@SS"));
+        assert !steerable(regions("@@SS\n\n@S#S@"));
+    }
+
+    imp {
+        for r in rs {
+            if !search(r).0 {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+fn part2(input: str) -> i64 {
+    req {
+        is_regions(input);
+        steerable(regions(input));
+    }
+
+    spec {
+        assert part2(embed("../examples/2026/day10.txt")) == 11424;
+        assert part2("@@SS\n") == 2;
+        assert part2("S") == 0;
+        // Fine walking alone, hopeless on one remote.
+        rejects part2("@S#S@");
+        rejects part2(".@@@#");
+    }
+
+    imp {
+        var answer = 1;
+        for r in regions(input) {
+            answer = answer * search(r).1;
+        }
+        return answer;
+    }
+}

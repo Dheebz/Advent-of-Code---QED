@@ -1,0 +1,488 @@
+// 2026 Day 7: Lava Flows.
+//
+// Clues about where things are: `A is at x,y`, `B is dx,dy from A`,
+// `C is between A and B`. Each one is a linear equation (both axes at once),
+// so it's Gaussian elimination over exact fractions. Part 1: where's the
+// SHOVEL. Part 2: where's X.
+//
+// Python has unbounded Fraction. QED doesn't have rationals yet, so they're
+// right here: a reduced (numerator, denominator) pair of checked i64s. If
+// anything ever outgrows i64 it's an overflow fault, never a wrong answer.
+// Python would carry on with bigger numbers; we'd stop and say so.
+//
+// Python returns None when the target isn't pinned down and raises when the
+// clues contradict each other. Here both are a `req` refusal.
+
+// ---- Fractions ----
+
+fn gcd(var a: i64, var b: i64) -> i64 {
+    req {
+        a >= 0;
+        b >= 0;
+    }
+
+    spec {
+        assert gcd(12, 18) == 6;
+        assert gcd(0, 5) == 5;
+        assert gcd(7, 0) == 7;
+        assert gcd(0, 0) == 0;
+        assert gcd(17, 4) == 1;
+        rejects gcd(-2, 4);
+        assert (a == 0 && b == 0 && result == 0) || (result > 0 && a % result == 0 && b % result == 0);
+    }
+
+    imp {
+        while b != 0 {
+            let r = a % b;
+            a = b;
+            b = r;
+        }
+        return a;
+    }
+}
+
+// n/d in lowest terms, denominator positive. Zero is 0/1.
+fn frac(n: i64, d: i64) -> (i64, i64) {
+    req {
+        d != 0;
+    }
+
+    spec {
+        assert frac(6, 4) == (3, 2);
+        assert frac(3, -6) == (-1, 2);
+        assert frac(0, -7) == (0, 1);
+        assert frac(-4, -2) == (2, 1);
+        rejects frac(1, 0);
+        // Same number, positive denominator, nothing left to cancel.
+        assert result.0 * d == n * result.1 && result.1 > 0 && gcd(abs(result.0), result.1) == 1;
+    }
+
+    imp {
+        let g = gcd(abs(n), abs(d));
+        var top = n / g;
+        var bottom = d / g;
+        if bottom < 0 {
+            top = -top;
+            bottom = -bottom;
+        }
+        return (top, bottom);
+    }
+}
+
+fn fadd(p: (i64, i64), q: (i64, i64)) -> (i64, i64) {
+    req {
+        p.1 > 0;
+        q.1 > 0;
+    }
+
+    spec {
+        assert fadd((1, 2), (1, 3)) == (5, 6);
+        assert fadd((1, 2), (-1, 2)) == (0, 1);
+        assert fadd((3, 4), (1, 4)) == (1, 1);
+        // Spec arithmetic is maths: this can't overflow even when the imp's could.
+        assert result.0 * p.1 * q.1 == (p.0 * q.1 + q.0 * p.1) * result.1;
+    }
+
+    imp {
+        // Over the lcm, not the product: keeps the numbers small for longer.
+        let l = p.1 / gcd(p.1, q.1) * q.1;
+        return frac(p.0 * (l / p.1) + q.0 * (l / q.1), l);
+    }
+}
+
+fn fsub(p: (i64, i64), q: (i64, i64)) -> (i64, i64) {
+    req {
+        p.1 > 0;
+        q.1 > 0;
+    }
+
+    spec {
+        assert fsub((1, 2), (1, 3)) == (1, 6);
+        assert fsub((0, 1), (2, 3)) == (-2, 3);
+    }
+
+    imp {
+        return fadd(p, (-q.0, q.1));
+    }
+}
+
+fn fmul(p: (i64, i64), q: (i64, i64)) -> (i64, i64) {
+    req {
+        p.1 > 0;
+        q.1 > 0;
+    }
+
+    spec {
+        assert fmul((2, 3), (9, 4)) == (3, 2);
+        assert fmul((0, 1), (9, 4)) == (0, 1);
+        assert fmul((-1, 2), (2, 1)) == (-1, 1);
+        assert result.0 * p.1 * q.1 == p.0 * q.0 * result.1;
+    }
+
+    imp {
+        // Cancel across before multiplying, same reason.
+        let g1 = gcd(abs(p.0), q.1);
+        let g2 = gcd(abs(q.0), p.1);
+        return frac((p.0 / g1) * (q.0 / g2), (p.1 / g2) * (q.1 / g1));
+    }
+}
+
+fn fdiv(p: (i64, i64), q: (i64, i64)) -> (i64, i64) {
+    req {
+        p.1 > 0;
+        q.1 > 0;
+        q.0 != 0;
+    }
+
+    spec {
+        assert fdiv((1, 2), (1, 4)) == (2, 1);
+        assert fdiv((1, 2), (-3, 1)) == (-1, 6);
+        rejects fdiv((1, 2), (0, 1));
+    }
+
+    imp {
+        return fmul(p, frac(q.1, q.0));
+    }
+}
+
+// Python's str(Fraction): `3`, `-2/3`.
+fn show(f: (i64, i64)) -> str {
+    spec {
+        assert show((3, 1)) == "3";
+        assert show((-2, 3)) == "-2/3";
+        assert show((0, 1)) == "0";
+    }
+
+    imp {
+        if f.1 == 1 {
+            return str(f.0);
+        }
+        return str(f.0) + "/" + str(f.1);
+    }
+}
+
+// ---- Clues ----
+
+// sum(coefficient * position) == (x, y). No zero coefficients stored.
+type Rule {
+    terms: Dict<str, (i64, i64)>;
+    x: (i64, i64);
+    y: (i64, i64);
+}
+
+// `x,y`, each an optionally signed integer (parse checks the numbers).
+fn is_pair(s: str) -> bool {
+    spec {
+        assert is_pair("1,2");
+        assert is_pair("+17,-161");
+        assert !is_pair("1,2,3");
+        assert !is_pair("12");
+    }
+
+    imp {
+        return len(split(s, ",")) == 2;
+    }
+}
+
+fn is_clue(line: str) -> bool {
+    spec {
+        assert is_clue("A is at 10606,13707");
+        assert is_clue("B is +17,-161 from A");
+        assert is_clue("SHOVEL is between F and C");
+        assert !is_clue("A is at 1,2,3");
+        assert !is_clue("A is near B");
+        assert !is_clue("A is 1,2 to B");
+        assert !is_clue("A is between B or C");
+        assert !is_clue("A was at 1,2");
+        assert !is_clue("");
+    }
+
+    imp {
+        let w = words(line);
+        if len(w) < 2 || w[1] != "is" {
+            return false;
+        }
+        if len(w) == 4 {
+            return w[2] == "at" && is_pair(w[3]);
+        }
+        if len(w) == 5 {
+            return w[3] == "from" && is_pair(w[2]);
+        }
+        return len(w) == 6 && w[2] == "between" && w[4] == "and";
+    }
+}
+
+fn is_clues(text: str) -> bool {
+    spec {
+        assert is_clues(embed("../examples/2026/day07.txt"));
+        assert is_clues("");
+        assert !is_clues("A is at 1,2\nnope");
+    }
+
+    imp {
+        for line in lines(text) {
+            if !is_clue(line) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+fn point(s: str) -> ((i64, i64), (i64, i64)) {
+    req {
+        is_pair(s);
+    }
+
+    spec {
+        assert point("+17,-161") == ((17, 1), (-161, 1));
+        rejects point("1;2");
+        rejects point("1,x");
+    }
+
+    imp {
+        let parts = split(s, ",");
+        return ((parse<i64>(parts[0]), 1), (parse<i64>(parts[1]), 1));
+    }
+}
+
+// Take `amount` off name's coefficient, dropping it if it hits zero.
+fn less(var terms: Dict<str, (i64, i64)>, name: str, amount: (i64, i64)) -> Dict<str, (i64, i64)> {
+    spec {
+        assert less(dict([("A", (1, 1))]), "B", (1, 1)) == dict([("A", (1, 1)), ("B", (-1, 1))]);
+        assert less(dict([("A", (1, 1))]), "A", (1, 1)) == dict();
+    }
+
+    imp {
+        let left = fsub(get(terms, name, (0, 1)), amount);
+        if left.0 == 0 {
+            terms.discard(name);
+        } else {
+            terms[name] = left;
+        }
+        return terms;
+    }
+}
+
+fn rules(text: str) -> [Rule] {
+    req {
+        is_clues(text);
+    }
+
+    spec {
+        assert rules("B is +17,-161 from A") == [{"terms": dict([("B", (1, 1)), ("A", (-1, 1))]), "x": (17, 1), "y": (-161, 1)}];
+        assert rules("C is between A and B")[0].terms == dict([("C", (2, 1)), ("A", (-1, 1)), ("B", (-1, 1))]);
+        assert rules("X is between Y and Y")[0].terms == dict([("X", (2, 1)), ("Y", (-2, 1))]);
+        assert rules("A is 1,2 from A")[0].terms == dict();
+        rejects rules("A is at 1,2,3");
+        assert len(result) == len(lines(text));
+    }
+
+    imp {
+        var out: [Rule] = [];
+        for line in lines(text) {
+            let w = words(line);
+            var terms: Dict<str, (i64, i64)> = dict();
+            var at = ((0, 1), (0, 1));
+            if len(w) == 4 {
+                terms[w[0]] = (1, 1);
+                at = point(w[3]);
+            } else if len(w) == 5 {
+                terms[w[0]] = (1, 1);
+                terms = less(terms, w[4], (1, 1));
+                at = point(w[2]);
+            } else {
+                terms[w[0]] = (2, 1);
+                terms = less(terms, w[3], (1, 1));
+                terms = less(terms, w[5], (1, 1));
+            }
+            out.push({"terms": terms, "x": at.0, "y": at.1});
+        }
+        return out;
+    }
+}
+
+// ---- Elimination ----
+
+// Swap out every variable that already has a pivot, smallest name first,
+// until none are left. What remains is in terms of unpivoted variables only.
+fn substitute(var r: Rule, pivots: Dict<str, Rule>) -> Rule {
+    spec {
+        assert substitute({"terms": dict([("A", (1, 1))]), "x": (5, 1), "y": (0, 1)}, dict()).x == (5, 1);
+        // A - B = 1, with B pinned at 2: A = 3.
+        assert substitute({"terms": dict([("A", (1, 1)), ("B", (-1, 1))]), "x": (1, 1), "y": (0, 1)},
+                          dict([("B", {"terms": dict(), "x": (2, 1), "y": (0, 1)})]))
+            == {"terms": dict([("A", (1, 1))]), "x": (3, 1), "y": (0, 1)};
+    }
+
+    imp {
+        while true {
+            var known: [str] = [];
+            for name in r.terms {
+                if has(pivots, name) {
+                    known.push(name);
+                }
+            }
+            if len(known) == 0 {
+                return r;
+            }
+            let v = sort(known)[0];
+            let factor = r.terms[v];
+            r.terms.remove(v);
+            let p = pivots[v];
+            r.x = fsub(r.x, fmul(factor, p.x));
+            r.y = fsub(r.y, fmul(factor, p.y));
+            for (name, value) in items(p.terms) {
+                r.terms = less(r.terms, name, fmul(factor, value));
+            }
+        }
+        return r;
+    }
+}
+
+// Clues with fewer unknowns go first (stable, so ties keep file order).
+fn by_size(rs: [Rule]) -> [Rule] {
+    spec {
+        assert len(by_size(rules(embed("../examples/2026/day07.txt")))) == 10;
+        assert by_size(rules("C is between A and B\nA is at 1,1\nB is 1,1 from A"))[0].terms == dict([("A", (1, 1))]);
+        assert len(result) == len(rs);
+    }
+
+    imp {
+        var most = 0;
+        for r in rs {
+            most = max(most, len(r.terms));
+        }
+        var out: [Rule] = [];
+        for n in 0..most + 1 {
+            for r in rs {
+                if len(r.terms) == n {
+                    out.push(r);
+                }
+            }
+        }
+        return out;
+    }
+}
+
+// Each clue, reduced by the pivots so far, either pins down its smallest
+// remaining variable or reduces to nothing. Nothing is fine if it says 0 = 0;
+// anything else and the clues contradict each other.
+fn pivots(rs: [Rule]) -> (bool, Dict<str, Rule>) {
+    spec {
+        assert pivots(rules("X is at 1,2\nX is at 1,2")).0;
+        assert !pivots(rules("X is at 1,2\nX is at 1,3")).0;
+        assert !pivots(rules("A is 1,2 from A")).0;
+        assert pivots(rules("A is 0,0 from A")).0;
+        assert keys(pivots(rules("A is at 1,1\nB is 1,1 from A")).1) == ["A", "B"];
+    }
+
+    imp {
+        var out: Dict<str, Rule> = dict();
+        for r in by_size(rs) {
+            let left = substitute(r, out);
+            if len(left.terms) == 0 {
+                if left.x.0 != 0 || left.y.0 != 0 {
+                    return (false, out);
+                }
+            } else {
+                let v = sort(keys(left.terms))[0];
+                let d = left.terms[v];
+                var rest: Dict<str, (i64, i64)> = dict();
+                for (name, value) in items(left.terms) {
+                    if name != v {
+                        rest[name] = fdiv(value, d);
+                    }
+                }
+                out[v] = {"terms": rest, "x": fdiv(left.x, d), "y": fdiv(left.y, d)};
+            }
+        }
+        return (true, out);
+    }
+}
+
+// Substitute the target all the way down. If it's still there, nothing pins it.
+fn solved(text: str, target: str) -> Rule {
+    req {
+        is_clues(text);
+    }
+
+    spec {
+        assert solved("X is at 1,2", "X") == {"terms": dict(), "x": (-1, 1), "y": (-2, 1)};
+        assert solved("X is 1,2 from Y", "X").terms == dict([("Y", (1, 1))]);
+        assert solved("", "X").terms == dict([("X", (1, 1))]);
+    }
+
+    imp {
+        return substitute({"terms": dict([(target, (1, 1))]), "x": (0, 1), "y": (0, 1)}, pivots(rules(text)).1);
+    }
+}
+
+fn locatable(text: str, target: str) -> bool {
+    spec {
+        assert locatable(embed("../examples/2026/day07.txt"), "SHOVEL");
+        assert locatable("X is at 1,2", "X");
+        assert !locatable("X is 1,2 from SHOVEL", "SHOVEL");
+        assert !locatable("X is 1,2 from SHOVEL", "X");
+        assert !locatable("X is at 1,2\nX is at 1,3", "X");
+        assert !locatable("X is at nope", "X");
+    }
+
+    imp {
+        if !is_clues(text) || !pivots(rules(text)).0 {
+            return false;
+        }
+        return len(solved(text, target).terms) == 0;
+    }
+}
+
+fn locate(text: str, target: str) -> str {
+    req {
+        locatable(text, target);
+    }
+
+    spec {
+        assert locate("A is at 0,0\nB is at 1,3\nC is between A and B\nX is between C and Y\nY is between X and B\n", "X") == "2/3,2";
+        assert locate("A is at 0,0\nB is at 1,0\nX is between A and B", "X") == "1/2,0";
+        assert locate("X is between X and Y\nY is at 4,4", "X") == "4,4";
+        assert locate("X is at -1,+2", "X") == "-1,2";
+        rejects locate("X is 1,2 from SHOVEL", "X");
+    }
+
+    imp {
+        let s = solved(text, target);
+        return show((-s.x.0, s.x.1)) + "," + show((-s.y.0, s.y.1));
+    }
+}
+
+fn part1(input: str) -> str {
+    req {
+        locatable(input, "SHOVEL");
+    }
+
+    spec {
+        assert part1(embed("../examples/2026/day07.txt")) == "10185,13797";
+        rejects part1("X is 1,2 from SHOVEL");
+        rejects part1("A is 1,2 from A");
+    }
+
+    imp {
+        return locate(input, "SHOVEL");
+    }
+}
+
+fn part2(input: str) -> str {
+    req {
+        locatable(input, "X");
+    }
+
+    spec {
+        assert part2(embed("../examples/2026/day07.txt")) == "10612,13697";
+        rejects part2("X is at 1,2\nX is at 1,3");
+        rejects part2("X is -1,-1 from A\nA is between X and X");
+    }
+
+    imp {
+        return locate(input, "X");
+    }
+}

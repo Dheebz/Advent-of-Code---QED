@@ -1,0 +1,277 @@
+// 2026 Day 5: Rhythmic Factory.
+//
+// A microwave with stupid buttons. Each one does something to the number on
+// the display: tack digits on, multiply, divide, swap a digit, rewrite it in
+// octal, backspace. Part 1: sum everything you can reach in three presses.
+// Part 2: everything reachable at all, on a four-digit display.
+//
+// Numbers live in i64 and arithmetic is checked. If your buttons build a
+// number past 9.2 quintillion in three presses, you get a loud fault, not a
+// quietly wrong answer. Python would've just kept going. Python's a show-off.
+
+// Every char a decimal digit, and at least one of them.
+fn digits(s: str) -> bool {
+    spec {
+        assert digits("0");
+        assert digits("1234");
+        assert !digits("");
+        assert !digits("1a");
+        assert !digits("-1");
+    }
+
+    imp {
+        if len(s) == 0 {
+            return false;
+        }
+        for c in s {
+            if !contains("0123456789", c) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// A button's label, brackets off. What the regex in the Python said:
+// \d+ | \*\d+ | /[1-9]\d* | \d->\d | oct | bksp. Written out longhand,
+// because QED doesn't do regex and frankly neither do I after lunch.
+fn is_label(b: str) -> bool {
+    spec {
+        assert is_label("9") && is_label("*9") && is_label("/2") && is_label("1->9");
+        assert is_label("oct") && is_label("bksp") && is_label("/10");
+        assert !is_label("foo");
+        assert !is_label("/0");        // divide by zero. Nice try.
+        assert !is_label("/05");       // leading zero. The regex said no.
+        assert !is_label("1->12");     // one digit for one digit
+        assert !is_label("*");
+        assert !is_label("");
+    }
+
+    imp {
+        if b == "oct" || b == "bksp" || digits(b) {
+            return true;
+        }
+        if len(b) == 0 {
+            return false;
+        }
+        let rest = substr(b, 1, len(b));
+        return (starts_with(b, "*") && digits(rest))
+            || (starts_with(b, "/") && digits(rest) && !starts_with(rest, "0"))
+            || (len(b) == 4 && digits(b[0]) && substr(b, 1, 3) == "->" && digits(b[3]));
+    }
+}
+
+// `[label]`, the way it's written on the microwave.
+fn is_button(word: str) -> bool {
+    spec {
+        assert is_button("[9]") && is_button("[bksp]");
+        assert !is_button("9") && !is_button("[]") && !is_button("[foo]") && !is_button("[");
+    }
+
+    imp {
+        let n = len(word);
+        return n >= 2 && starts_with(word, "[") && ends_with(word, "]") && is_label(substr(word, 1, n - 1));
+    }
+}
+
+fn is_panel(text: str) -> bool {
+    spec {
+        assert is_panel("[9] [*9] [/2]\n");
+        assert !is_panel("");
+        assert !is_panel("[9] 9");
+    }
+
+    imp {
+        let all = words(text);
+        if len(all) == 0 {
+            return false;
+        }
+        for w in all {
+            if !is_button(w) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+fn buttons(text: str) -> [str] {
+    req {
+        is_panel(text);
+    }
+
+    spec {
+        assert buttons("[9] [*9] [/2]\n") == ["9", "*9", "/2"];
+        rejects buttons("");
+        rejects buttons("[9] 9");
+        rejects buttons("[/0]");
+    }
+
+    imp {
+        var out = [];
+        for w in words(text) {
+            out.push(substr(w, 1, len(w) - 1));
+        }
+        return out;
+    }
+}
+
+// The decimal digits of n's octal form, read back as decimal. 123 is 0o173,
+// so octal(123) shows 173. Daft, but it's their microwave.
+fn octal(n: i64) -> i64 {
+    req {
+        n >= 0;
+    }
+
+    spec {
+        assert octal(0) == 0;
+        assert octal(7) == 7;
+        assert octal(8) == 10;
+        assert octal(123) == 173;
+        assert octal(4095) == 7777;
+        rejects octal(-1);
+    }
+
+    imp {
+        var left = n;
+        var out = 0;
+        var place = 1;
+        while left > 0 {
+            out = out + (left % 8) * place;
+            place = place * 10;
+            left = left / 8;
+        }
+        return out;
+    }
+}
+
+fn press(value: i64, button: str) -> i64 {
+    req {
+        value >= 0;
+        is_label(button);
+    }
+
+    spec {
+        assert press(0, "3") == 3;
+        assert press(3, "3") == 33;
+        assert press(123, "*11") == 1353;
+        assert press(118, "/7") == 16;
+        assert press(101, "1->8") == 808;
+        assert press(0, "0->8") == 8;
+        assert press(123, "oct") == 173;
+        assert press(26, "bksp") == 2;
+        assert press(2, "bksp") == 0;
+        rejects press(-1, "3");
+        rejects press(1, "/0");
+
+        // The display never goes negative.
+        assert result >= 0;
+    }
+
+    imp {
+        if button == "oct" {
+            return octal(value);
+        }
+        if button == "bksp" {
+            return value / 10;
+        }
+        let rest = substr(button, 1, len(button));
+        if starts_with(button, "*") {
+            return value * parse<i64>(rest);
+        }
+        if starts_with(button, "/") {
+            return value / parse<i64>(rest);
+        }
+        if contains(button, "->") {
+            let swap = split(button, "->");
+            return parse<i64>(replace(str(value), swap[0], swap[1]));
+        }
+        return parse<i64>(str(value) + button);
+    }
+}
+
+fn three_presses(bs: [str]) -> i64 {
+    spec {
+        assert three_presses(["1"]) == 0 + 1 + 11 + 111;
+        assert three_presses(["bksp"]) == 0;
+    }
+
+    imp {
+        // Lists as sets: linear `contains`. Quadratic, small, fine. Future Me,
+        // when this is slow, you know what you did.
+        var reached = [0];
+        var frontier = [0];
+        for round in 0..3 {
+            var next = [];
+            for v in frontier {
+                for b in bs {
+                    let r = press(v, b);
+                    if !contains(next, r) {
+                        next.push(r);
+                    }
+                }
+            }
+            for r in next {
+                if !contains(reached, r) {
+                    reached.push(r);
+                }
+            }
+            frontier = next;
+        }
+        return sum(reached);
+    }
+}
+
+fn display(bs: [str]) -> i64 {
+    spec {
+        assert display(["9"]) == 9 + 99 + 999 + 9999;    // 99999 doesn't fit the display
+        assert display(["bksp"]) == 0;
+    }
+
+    imp {
+        // Flood fill over 0..=9999. A bool per value beats a list-as-set
+        // by about ten thousand times. Didn't measure. Don't need to.
+        var seen = [];
+        for i in 0..10000 {
+            seen.push(false);
+        }
+        seen[0] = true;
+        var queue = [0];
+        var head = 0;
+        var total = 0;
+        while head < len(queue) {
+            let v = queue[head];
+            head = head + 1;
+            for b in bs {
+                let r = press(v, b);
+                if r <= 9999 && !seen[r] {
+                    seen[r] = true;
+                    total = total + r;
+                    queue.push(r);
+                }
+            }
+        }
+        return total;
+    }
+}
+
+fn part1(input: str) -> i64 {
+    spec {
+        assert part1(embed("../examples/2026/day05.txt")) == 4268;
+    }
+
+    imp {
+        return three_presses(buttons(input));
+    }
+}
+
+fn part2(input: str) -> i64 {
+    spec {
+        assert part2(embed("../examples/2026/day05.txt")) == 35332647;
+        assert part2("[9]") == 9 + 99 + 999 + 9999;
+    }
+
+    imp {
+        return display(buttons(input));
+    }
+}

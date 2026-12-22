@@ -1,0 +1,478 @@
+// 2026 Day 9: Peaceful Parlor.
+//
+// A circuit board where every tile that isn't `#` carries a trace through
+// exactly two of its four sides. Some tiles still show their trace
+// (| - F 7 L J); the rest got wiped to `.`. Work out the missing ones.
+//
+// Part 1: plain deduction. A tile with two traces fixed can't have more; a
+// tile with only two possible sides must use both. Repeat until nothing moves.
+// Part 2: on top of that it has to be ONE loop through every tile, so join
+// paths end to end, never close a loop early, and when deduction runs dry,
+// guess at the tile with the fewest options and backtrack.
+//
+// Python throws InvalidBoard and catches it. QED has no exceptions, and it
+// doesn't need them: the board carries `ok`, every move checks it first, and
+// a broken board just stops. Nothing runs past where Python would've thrown.
+//
+// Every helper takes `var b: Board` and gets called as `b = f(b, ..)`. That
+// hands the board over instead of copying it, so a move is O(1), not O(tiles).
+
+type Board {
+    // Sides each tile could still use: neighbour tiles, not directions.
+    possible: Dict<(i64, i64), Set<(i64, i64)>>;
+    // Sides each tile definitely uses. Two means done.
+    joined: Dict<(i64, i64), Set<(i64, i64)>>;
+    // Part 2 only: each open path's endpoint -> (its other end, tiles in it).
+    paths: Dict<(i64, i64), ((i64, i64), i64)>;
+    single: bool;
+    ok: bool;
+    // Tiles to look at again. A list and a read head: a queue with no pop.
+    pending: [(i64, i64)];
+    head: i64;
+}
+
+// Rectangular, not empty, and nothing but traces, walls and blanks.
+fn is_circuit(text: str) -> bool {
+    spec {
+        assert is_circuit(embed("../examples/2026/day09.txt"));
+        assert is_circuit("F7\nLJ\n");
+        assert !is_circuit("");
+        assert !is_circuit("F7\nL");
+        assert !is_circuit("F7\nLX");
+        assert !is_circuit("\nF7");
+    }
+
+    imp {
+        let rows = lines(text);
+        if len(rows) == 0 || len(rows[0]) == 0 {
+            return false;
+        }
+        for row in rows {
+            if len(row) != len(rows[0]) {
+                return false;
+            }
+            for c in row {
+                if !contains("|-F7LJ#.", c) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+}
+
+// The two sides a drawn trace uses, as offsets. Blanks and walls have none.
+fn trace(tile: str) -> [(i64, i64)] {
+    spec {
+        assert trace("|") == [(0, -1), (0, 1)];
+        assert trace("J") == [(0, -1), (-1, 0)];
+        assert trace(".") == [];
+        assert trace("#") == [];
+    }
+
+    imp {
+        if tile == "|" {
+            return [(0, -1), (0, 1)];
+        }
+        if tile == "-" {
+            return [(-1, 0), (1, 0)];
+        }
+        if tile == "F" {
+            return [(0, 1), (1, 0)];
+        }
+        if tile == "7" {
+            return [(0, 1), (-1, 0)];
+        }
+        if tile == "L" {
+            return [(0, -1), (1, 0)];
+        }
+        if tile == "J" {
+            return [(0, -1), (-1, 0)];
+        }
+        return [];
+    }
+}
+
+// Take away one side. Taking away a side that's already required is how a
+// board dies.
+fn disconnect(var b: Board, p: (i64, i64), q: (i64, i64)) -> Board {
+    spec {
+        // The ring's corner needs both its sides. Take one away: dead.
+        assert !disconnect(board(["F7", "LJ"], false), (0, 0), (1, 0)).ok;
+        // A 3x4 of blanks still has choices after deduction; (1, 0)-(1, 1) is one.
+        assert !has(disconnect(board(["....", "....", "...."], false), (1, 0), (1, 1)).possible[(1, 1)], (1, 0));
+        assert disconnect(board(["....", "....", "...."], false), (1, 0), (1, 1)).ok;
+    }
+
+    imp {
+        if !b.ok {
+            return b;
+        }
+        if has(b.joined[p], q) {
+            b.ok = false;
+            return b;
+        }
+        b.possible[p].remove(q);
+        b.possible[q].remove(p);
+        b.pending.push(p);
+        b.pending.push(q);
+        return b;
+    }
+}
+
+// Require a side. In part 2 that also glues two paths together, and if the
+// glue closes a loop it had better be the whole board.
+fn connect(var b: Board, p: (i64, i64), q: (i64, i64)) -> Board {
+    spec {
+        // Already joined: nothing to do, still fine.
+        assert connect(board(["F7", "LJ"], false), (0, 0), (1, 0)).ok;
+        // Not a neighbour, or a tile that's already full: dead.
+        assert !connect(board(["F7", "LJ"], false), (0, 0), (1, 1)).ok;
+        assert !connect(board(["F-7", "|.|", "L-J"], false), (1, 0), (1, 1)).ok;
+        assert has(connect(board(["....", "....", "...."], false), (1, 0), (1, 1)).joined[(1, 1)], (1, 0));
+        // Closing a 4-tile loop on an 8-tile board: too early, dead.
+        assert !connect(strip([((0, 0), (1, 0)), ((1, 0), (1, 1)), ((1, 1), (0, 1))],
+                              [((0, 0), ((0, 1), 4)), ((0, 1), ((0, 0), 4))]), (0, 0), (0, 1)).ok;
+        // Growing a U whose ends are neighbours: the edge between the ends goes.
+        assert !has(connect(strip([((0, 0), (1, 0)), ((1, 0), (1, 1))],
+                               [((0, 0), ((1, 1), 3)), ((1, 1), ((0, 0), 3)), ((0, 1), ((0, 1), 1))]),
+                            (1, 1), (0, 1)).possible[(0, 0)], (0, 1));
+        assert connect(strip([((0, 0), (1, 0)), ((1, 0), (1, 1))],
+                             [((0, 0), ((1, 1), 3)), ((1, 1), ((0, 0), 3)), ((0, 1), ((0, 1), 1))]),
+                       (1, 1), (0, 1)).paths[(0, 0)] == ((0, 1), 4);
+    }
+
+    imp {
+        if !b.ok || has(b.joined[p], q) {
+            return b;
+        }
+        // `||` stops early, which matters: q might not even be a tile.
+        if !has(b.possible[p], q) || len(b.joined[p]) == 2 || len(b.joined[q]) == 2 {
+            b.ok = false;
+            return b;
+        }
+        b.joined[p].add(q);
+        b.joined[q].add(p);
+        b.pending.push(p);
+        b.pending.push(q);
+        if !b.single {
+            return b;
+        }
+        let (pe, ps) = b.paths[p];
+        b.paths.remove(p);
+        let (qe, qs) = b.paths[q];
+        b.paths.remove(q);
+        if pe == q {
+            // p and q were the two ends of one path: that's a loop now.
+            if ps != len(b.possible) {
+                b.ok = false;
+            }
+            return b;
+        }
+        let size = ps + qs;
+        b.paths[pe] = (qe, size);
+        b.paths[qe] = (pe, size);
+        // A path whose ends are neighbours mustn't use that last edge unless
+        // it's eating the whole board: that'd be a loop too early.
+        if size < len(b.possible) && has(b.possible[pe], qe) && !has(b.joined[pe], qe) {
+            b = disconnect(b, pe, qe);
+        }
+        return b;
+    }
+}
+
+// A 4x2 strip with joins and paths placed by hand and no deduction, for
+// poking connect's path rules directly. (Through `board` they can't be
+// reached separately: each one stops the other from ever firing.)
+fn strip(joins: [((i64, i64), (i64, i64))], ends: [((i64, i64), ((i64, i64), i64))]) -> Board {
+    spec {
+        assert len(strip([], []).possible) == 8;
+        assert strip([((0, 0), (1, 0))], []).joined[(1, 0)] == set([(0, 0)]);
+    }
+
+    imp {
+        var b: Board = {
+            "possible": dict(), "joined": dict(), "paths": dict(),
+            "single": true, "ok": true, "pending": [], "head": 0
+        };
+        for x in 0..4 {
+            for y in 0..2 {
+                var near: Set<(i64, i64)> = set();
+                for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                    if x + dx >= 0 && x + dx < 4 && y + dy >= 0 && y + dy < 2 {
+                        near.add((x + dx, y + dy));
+                    }
+                }
+                b.possible[(x, y)] = near;
+                b.joined[(x, y)] = set();
+            }
+        }
+        for (p, q) in joins {
+            b.joined[p].add(q);
+            b.joined[q].add(p);
+        }
+        for (e, v) in ends {
+            b.paths[e] = v;
+        }
+        return b;
+    }
+}
+
+// Pin a tile to exactly these sides: require them, drop the rest.
+fn constrain(var b: Board, p: (i64, i64), sides: Set<(i64, i64)>) -> Board {
+    spec {
+        assert !constrain(board(["....", "...."], false), (0, 0), set([(1, 0), (5, 5)])).ok;
+        assert constrain(board(["....", "....", "...."], false), (1, 1), set([(1, 0), (1, 2)])).possible[(1, 1)] == set([(1, 0), (1, 2)]);
+    }
+
+    imp {
+        for q in sides {
+            b = connect(b, p, q);
+            if !b.ok {
+                return b;
+            }
+        }
+        for q in to_array(b.possible[p]) {
+            if !has(sides, q) {
+                b = disconnect(b, p, q);
+                if !b.ok {
+                    return b;
+                }
+            }
+        }
+        return b;
+    }
+}
+
+// Two sides fixed: drop the others. Only two possible: require both. Fewer
+// than two possible: dead. Keep going until the queue runs out.
+fn deduce(var b: Board) -> Board {
+    spec {
+        // Already deduced boards stay put.
+        assert deduce(board(["...", ".#.", "..."], false)).joined == board(["...", ".#.", "..."], false).joined;
+        // Choose (1, 0)'s second side and deduction takes it from there.
+        assert len(deduce(constrain(board(["....", "....", "...."], false), (1, 0), set([(0, 0), (2, 0)]))).joined[(2, 0)]) == 2;
+    }
+
+    imp {
+        while b.ok && b.head < len(b.pending) {
+            let p = b.pending[b.head];
+            b.head = b.head + 1;
+            let possible = b.possible[p];
+            let joined = b.joined[p];
+            if len(possible) < 2 {
+                b.ok = false;
+                return b;
+            }
+            if len(joined) == 2 {
+                for q in possible {
+                    if !has(joined, q) {
+                        b = disconnect(b, p, q);
+                    }
+                }
+            } else if len(possible) == 2 {
+                for q in possible {
+                    if !has(joined, q) {
+                        b = connect(b, p, q);
+                    }
+                }
+            }
+        }
+        return b;
+    }
+}
+
+// Every tile, its neighbouring tiles, the drawn traces applied, and then
+// everything deducible deduced.
+fn board(rows: [str], single: bool) -> Board {
+    spec {
+        assert board(["F7", "LJ"], false).ok;
+        assert !board(["F7"], false).ok;
+        // Two little loops: the first one closes on 4 tiles out of 8. Dead on arrival.
+        assert !board(["F7#F7", "LJ#LJ"], true).ok;
+        assert board(["...", ".#.", "..."], false).joined[(1, 0)] == set([(0, 0), (2, 0)]);
+        assert board(["....", "...."], false).joined[(0, 0)] == set([(1, 0), (0, 1)]);
+    }
+
+    imp {
+        var tiles: Dict<(i64, i64), str> = dict();
+        for y in 0..len(rows) {
+            for x in 0..len(rows[y]) {
+                if rows[y][x] != "#" {
+                    tiles[(x, y)] = rows[y][x];
+                }
+            }
+        }
+        var b: Board = {
+            "possible": dict(), "joined": dict(), "paths": dict(),
+            "single": single, "ok": true, "pending": keys(tiles), "head": 0
+        };
+        for (x, y) in tiles {
+            var near: Set<(i64, i64)> = set();
+            for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                if has(tiles, (x + dx, y + dy)) {
+                    near.add((x + dx, y + dy));
+                }
+            }
+            b.possible[(x, y)] = near;
+            b.joined[(x, y)] = set();
+            if single {
+                b.paths[(x, y)] = ((x, y), 1);
+            }
+        }
+        for ((x, y), tile) in items(tiles) {
+            let sides = trace(tile);
+            if len(sides) > 0 {
+                var want: Set<(i64, i64)> = set();
+                for (dx, dy) in sides {
+                    want.add((x + dx, y + dy));
+                }
+                b = constrain(b, (x, y), want);
+                if !b.ok {
+                    return b;
+                }
+            }
+        }
+        return deduce(b);
+    }
+}
+
+// Part 2's search. Deduction stuck? Find the unfinished tile with the fewest
+// options (first one wins a tie), try every way of finishing it, deduce,
+// keep the survivors on a stack. First board with nothing unfinished wins.
+fn complete(start: Board) -> Board {
+    spec {
+        assert complete(board(["F7", "LJ"], true)).ok;
+        assert !complete(board(["F7#F7", "LJ#LJ"], true)).ok;
+        assert complete(board(["....", "...."], true)).ok;
+    }
+
+    imp {
+        var stack = [start];
+        while len(stack) > 0 {
+            let cur = stack[len(stack) - 1];
+            stack.remove(len(stack) - 1);
+            var found = false;
+            var point = (0, 0);
+            var avail: [(i64, i64)] = [];
+            var needed = 0;
+            for (p, js) in items(cur.joined) {
+                if len(js) < 2 {
+                    var a: [(i64, i64)] = [];
+                    for q in cur.possible[p] {
+                        if !has(js, q) {
+                            a.push(q);
+                        }
+                    }
+                    let need = 2 - len(js);
+                    if !found || len(a) < len(avail) || (len(a) == len(avail) && need < needed) {
+                        found = true;
+                        point = p;
+                        avail = a;
+                        needed = need;
+                    }
+                }
+            }
+            if !found {
+                return cur;
+            }
+            // Every `needed`-sized pick from the sorted options, in order.
+            let opts = sort(avail);
+            var picks: [[(i64, i64)]] = [];
+            for i in 0..len(opts) {
+                if needed == 1 {
+                    picks.push([opts[i]]);
+                } else {
+                    for j in i + 1..len(opts) {
+                        picks.push([opts[i], opts[j]]);
+                    }
+                }
+            }
+            for pick in picks {
+                var cand = cur;
+                cand.pending = [];
+                cand.head = 0;
+                cand = constrain(cand, point, union(cur.joined[point], set(pick)));
+                cand = deduce(cand);
+                if cand.ok {
+                    stack.push(cand);
+                }
+            }
+        }
+        var dead = start;
+        dead.ok = false;
+        return dead;
+    }
+}
+
+// What each finished tile costs: its shape's price times where it sits.
+fn print_time(b: Board) -> i64 {
+    spec {
+        assert print_time(board(["F7", "LJ"], false)) == 20060;
+        assert print_time(board(["F7"], true)) == 0;
+    }
+
+    imp {
+        var total = 0;
+        for ((x, y), ns) in items(b.joined) {
+            if len(ns) == 2 {
+                // UP 1, DOWN 2, LEFT 4, RIGHT 8: each shape gets its own sum.
+                var code = 0;
+                for (nx, ny) in ns {
+                    let (dx, dy) = (nx - x, ny - y);
+                    code = code + if dy == -1 { 1 } else if dy == 1 { 2 } else if dx == -1 { 4 } else { 8 };
+                }
+                let price = if code == 3 { 2 } else if code == 12 { 3 } else if code == 10 { 5 }
+                    else if code == 6 { 7 } else if code == 9 { 11 } else { 13 };
+                total = total + price * (1 + y + 1000 * x);
+            }
+        }
+        return total;
+    }
+}
+
+fn part1(input: str) -> i64 {
+    req {
+        is_circuit(input);
+        board(lines(input), false).ok;
+    }
+
+    spec {
+        assert part1(embed("../examples/2026/day09.txt")) == 290521;
+        assert part1("F-7\n|#|\nL-J\n") == 50104;
+        assert part1("F7#F7\nLJ#LJ\n") == 148120;
+        assert part1("....\n....") == 60060;
+        rejects part1("F7");
+        rejects part1("F7\nLX");
+    }
+
+    imp {
+        return print_time(board(lines(input), false));
+    }
+}
+
+fn part2(input: str) -> i64 {
+    req {
+        is_circuit(input);
+        complete(board(lines(input), true)).ok;
+    }
+
+    spec {
+        assert part2(embed("../examples/2026/day09.txt")) == 662985;
+        assert part2("F-7\n|#|\nL-J\n") == 50104;
+        assert part2("....\n....") == 78078;
+        // Blank boards have more than one loop, so these pin the search order:
+        // which tile gets guessed first, and in what order the guesses go.
+        assert part2("....\n....\n....\n....") == 136253;
+        assert part2("......\n......\n......\n......") == 296313;
+        assert part2("....\n....\n....\n....\n....\n....") == 194520;
+        assert part2(".....\n.....\n.....\n.....") == 210283;
+        // Two separate loops: fine for part 1, not one circuit for part 2.
+        rejects part2("F7#F7\nLJ#LJ\n");
+        rejects part2("F7");
+    }
+
+    imp {
+        return print_time(complete(board(lines(input), true)));
+    }
+}

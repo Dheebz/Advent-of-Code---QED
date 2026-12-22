@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# aoc: drive the QED Advent of Code solutions.
+#
+#   ./aoc check 2026 [1]         verify a day (or the year): examples, rejects, general assertions
+#   ./aoc strict 2026 [1]        check, but anything short of Q.E.D. fails
+#   ./aoc build 2026 [1]         verify, then build (no backend yet, so it says so and exits 1)
+#   ./aoc run 2026 1 1 [file]    just run part 1, req enforced (default input: inputs/2026/day01.txt)
+#
+# Dear Future Me: it's a shell script. If it grows past a page, it's not a
+# shell script any more, it's a cry for help. Write it in QED.
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+qed_repo="${QED_REPO:-$here/../qed}"
+qed="${QED:-$qed_repo/target/release/qed}"
+
+# Build the compiler if it isn't there. Not every time; cargo's quick but not that quick.
+if [[ ! -x "$qed" || "${QED_REBUILD:-0}" == 1 ]]; then
+    cargo build --release --quiet --manifest-path "$qed_repo/Cargo.toml"
+fi
+
+day_file() { printf '%s/%s/day%02d.qed' "$here" "$1" "$((10#$2))"; }
+
+cmd="${1:-}"; shift || true
+case "$cmd" in
+    check|strict|build)
+        sub=check; [[ "$cmd" == build ]] && sub=build
+        flag=(); [[ "$cmd" == strict ]] && flag=(--strict)
+        year="${1:?year please}"
+        if [[ -n "${2:-}" ]]; then
+            exec "$qed" "$sub" ${flag[@]+"${flag[@]}"} "$(day_file "$year" "$2")"
+        fi
+        status=0
+        for f in "$here/$year"/day*.qed; do
+            "$qed" "$sub" ${flag[@]+"${flag[@]}"} "$f" | tail -1 | sed "s|^|$(basename "$f"): |" || status=$?
+        done
+        exit "$status"
+        ;;
+    run)
+        year="${1:?year please}"; day="${2:?day please}"; part="${3:?part please}"
+        input="${4:-$(printf '%s/inputs/%s/day%02d.txt' "$here" "$year" "$((10#$day))")}"
+        [[ -f "$input" ]] || { echo "no input at $input (inputs/ is gitignored; put yours there)" >&2; exit 2; }
+        exec "$qed" run "$(day_file "$year" "$day")" "part$part" "@$input"
+        ;;
+    *)
+        sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'
+        exit 2
+        ;;
+esac
